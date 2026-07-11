@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ErgoCampo · Relatório consolidado</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#12202e">
+<link rel="apple-touch-icon" href="icone.png">
+<link rel="icon" href="icone.png">
+<script src="jspdf.umd.min.js"></script>
+<script src="ec-core.js"></script>
+<style>
+  :root{--tinta:#12202e;--tinta2:#24435c;--verde:#1f8a54;--verde-d:#15683e;--linha:#d5dbe3;--papel:#f5f7f8;--branco:#fff;--texto:#1b2431;--suave:#61707f;--amarelo:#b7791f;--vermelho:#b4232a}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--papel);color:var(--texto);line-height:1.5;padding-bottom:100px}
+  .navmenu{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:50;background:#0d1824;color:var(--verde);text-decoration:none;font-weight:600;font-size:13px;padding:9px 16px;border-bottom:1px solid rgba(255,255,255,.10)}
+  header{background:var(--tinta);color:#fff;padding:20px 16px;border-bottom:3px solid var(--verde)}
+  header h1{font-size:20px;font-weight:600}
+  header p{font-size:12.5px;color:#c3d1e2;margin-top:3px}
+  .wrap{max-width:760px;margin:0 auto;padding:16px}
+  .box{background:var(--branco);border:1px solid var(--linha);border-radius:12px;padding:14px;margin-bottom:12px}
+  label{display:block;font-size:11.5px;font-weight:600;color:var(--tinta2);margin:8px 0 3px}
+  select{width:100%;font-size:15px;padding:10px 11px;border:1px solid var(--linha);border-radius:8px;font-family:inherit;background:#fff}
+  .ghe-prev{background:var(--branco);border:1px solid var(--linha);border-radius:12px;padding:14px;margin-bottom:10px}
+  .ghe-prev h3{font-size:15px;color:var(--tinta)}
+  .ghe-prev .st{font-size:12px;color:var(--suave);margin:3px 0 8px}
+  .ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:6px 0;border-top:1px solid #eef1f4}
+  .ln .k{color:var(--tinta2);font-weight:600}
+  .ln .v{text-align:right}
+  .b-ok{color:var(--verde-d);font-weight:700}.b-no{color:var(--vermelho);font-weight:700}.b-pd{color:var(--amarelo);font-weight:700}
+  .empty{text-align:center;color:var(--suave);padding:26px 12px;font-size:13.5px;line-height:1.6;background:var(--branco);border:1px dashed var(--linha);border-radius:12px}
+  .fab{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--linha);padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center}
+  .btn{background:var(--verde);color:#fff;border:none;padding:13px 22px;border-radius:11px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;width:100%;max-width:520px}
+  .btn:active{background:var(--verde-d)}
+  .nota{background:#eef3f7;border:1px solid var(--linha);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--tinta2);line-height:1.55;margin-bottom:12px}
+</style>
+</head>
+<body>
+<a href="index.html" class="navmenu">‹ Painel ErgoCampo</a>
+<header>
+  <h1>Relatório consolidado</h1>
+  <p>Varredura + avaliações de cada GHE em um único PDF</p>
+</header>
+
+<div class="wrap">
+  <div class="box">
+    <label>Abrangência do relatório</label>
+    <select id="escopo" onchange="render()"></select>
+  </div>
+  <div class="nota">O relatório reúne o que já foi <b>salvo no GHE</b>: resumo da varredura (com os pontos de intervenção), iluminância, conforto (calor e ruído), tarefas NIOSH e o consolidado de desconforto (Corlett). Gatilhos ainda pendentes aparecem sinalizados.</div>
+  <div id="prev"></div>
+</div>
+
+<div class="fab"><button class="btn" onclick="gerarPDF()">📄 Gerar PDF consolidado</button></div>
+
+<script>
+const esc=EC.esc, P=EC.proj(), B=EC.brand();
+
+/* ---------- escopo ---------- */
+function montarEscopo(){
+  const sel=document.getElementById('escopo');
+  let h='<option value="all">Projeto inteiro — todos os setores</option>';
+  P.setores.forEach(s=>{
+    h+='<option value="s:'+s.id+'">Setor · '+esc(s.nome)+'</option>';
+    (s.ghes||[]).forEach(g=>{ h+='<option value="g:'+g.id+'">GHE · '+esc(g.nome)+' ('+esc(s.nome)+')</option>'; });
+  });
+  sel.innerHTML=h;
+  const pre=new URLSearchParams(location.search).get('ghe');
+  if(pre&&EC.findGhe(pre)) sel.value='g:'+pre;
+}
+function selecionados(){
+  const v=document.getElementById('escopo').value, out=[];
+  P.setores.forEach(s=>(s.ghes||[]).forEach(g=>{
+    if(v==='all'||v==='s:'+s.id||v==='g:'+g.id) out.push({setor:s,ghe:g});
+  }));
+  return out;
+}
+
+/* ---------- prévia ---------- */
+function render(){
+  const list=selecionados(), el=document.getElementById('prev');
+  if(!list.length){ el.innerHTML='<div class="empty">Nada para relatar ainda.<br>Crie setores e GHEs no painel e rode a varredura.</div>'; return; }
+  el.innerHTML=list.map(({setor,ghe})=>previaGhe(setor,ghe)).join('');
+}
+function previaGhe(s,g){
+  const res=g.resultados||{}, vr=g.varreduraResumo, gt=EC.gatilhos(g), vd=EC.veredito(g);
+  let h='<div class="ghe-prev"><h3>'+esc(g.nome)+'</h3><div class="st">'+esc(s.nome)+(g.setor_func?' · '+esc(g.setor_func):'')+'</div>';
+  h+=ln('Varredura', vr?(vr.prog+'% · '+vr.ok+' OK · '+vr.na+' N/A · <span class="'+(vr.pi>0?'b-no':'b-ok')+'">'+vr.pi+' PI</span>'):'<span class="b-pd">pendente</span>');
+  const ilus=EC.arr(res,'iluminancia');
+  h+=ln('Iluminância', ilus.length?(ilus.length+' ambiente(s) · '+(ilus.some(r=>/NÃO/i.test(r.veredito||''))?'<span class="b-no">com NÃO CONFORME</span>':'<span class="b-ok">todos conformes</span>')):stGat(gt,'iluminancia'));
+  h+=ln('Conforto', res.conforto?fmtV(res.conforto.global):stGat(gt,'conforto'));
+  h+=ln('NIOSH', EC.arr(res,'niosh').length?EC.arr(res,'niosh').length+' tarefa(s) · pior IL '+piorIL(EC.arr(res,'niosh')):stGat(gt,'niosh'));
+  h+=ln('Corlett', res.corlett?res.corlett.n+' trabalhador(es) · '+res.corlett.regioes.length+' região(ões)':stGat(gt,'corlett'));
+  if(gt.externos.length) h+=ln('Métodos externos', gt.externos.length+' pendente(s)');
+  h+=ln('Situação do GHE', vd.semDados?'<span class="b-pd">sem dados</span>':(vd.conforme?'<span class="b-ok">sem não conformidade</span>':'<span class="b-no">NÃO CONFORME</span>'));
+  return h+'</div>';
+}
+function ln(k,v){ return '<div class="ln"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>'; }
+function fmtV(t){ return /NÃO/i.test(t||'')?'<span class="b-no">'+esc(t)+'</span>':'<span class="b-ok">'+esc(t)+'</span>'; }
+function stGat(gt,id){ const t=gt.lista.find(x=>x.id===id); return (t&&t.ativo)?'<span class="b-pd">gatilho pendente</span>':'<span style="color:var(--suave)">—</span>'; }
+function piorIL(arr){ let m=0,inf=false; arr.forEach(n=>{ if(n.il===Infinity)inf=true; else if(n.il>m)m=n.il; }); return inf?'∞':m.toFixed(2); }
+
+/* ---------- PDF ---------- */
+const NAVY=[18,32,46], VERDE=[31,138,84], VERM=[180,35,42], AMAR=[183,121,31], CINZA=[97,112,127], LINHA=[213,219,227];
+function sane(s){ return (s==null?'':String(s)).normalize('NFC'); }
+
+function gerarPDF(){
+  if(!window.jspdf||!window.jspdf.jsPDF){ alert('Abra o app com internet uma vez para carregar o gerador de PDF.'); return; }
+  const list=selecionados();
+  if(!list.length){ alert('Nada para relatar.'); return; }
+  const { jsPDF }=window.jspdf;
+  const doc=new jsPDF({unit:'mm',format:'a4'});
+  const W=210,H=297,M=14; let y;
+
+  function rodape(){
+    const n=doc.getNumberOfPages();
+    for(let i=1;i<=n;i++){ doc.setPage(i);
+      doc.setDrawColor(...LINHA); doc.line(M,H-14,W-M,H-14);
+      doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...CINZA);
+      const rod=[B.nome,B.reg].filter(Boolean).join('  ·  ')||'ErgoCampo — ferramentas de campo para SST';
+      doc.text(sane(rod),M,H-9);
+      doc.text('pág. '+i+' de '+n,W-M,H-9,{align:'right'});
+    }
+  }
+  function quebra(need){ if(y+need>H-20){ doc.addPage(); y=16; } }
+  function faixa(txt,cor){ quebra(12); doc.setFillColor(...cor); doc.rect(M,y,W-2*M,7,'F');
+    doc.setTextColor(255); doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.text(sane(txt),M+3,y+4.8); y+=10; }
+  function linha(k,v,corV){ quebra(6.5);
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(36,67,92); doc.text(sane(k),M+2,y);
+    doc.setFont('helvetica','normal'); doc.setTextColor(...(corV||[27,36,49]));
+    const lines=doc.splitTextToSize(sane(v),W-2*M-52);
+    doc.text(lines,M+50,y); y+=Math.max(5.5,lines.length*4.6)+1;
+  }
+  function texto(v,ind){ const lines=doc.splitTextToSize(sane(v),W-2*M-(ind||0)-4);
+    quebra(lines.length*4.4+3); doc.setFont('helvetica','normal'); doc.setFontSize(8.6); doc.setTextColor(27,36,49);
+    doc.text(lines,M+2+(ind||0),y); y+=lines.length*4.4+2; }
+
+  /* --- capa --- */
+  doc.setFillColor(...NAVY); doc.rect(0,0,W,70,'F');
+  doc.setFillColor(...VERDE); doc.rect(0,70,W,2.5,'F');
+  if(B.logo){ try{ const asp=B.logoAsp||2.4, lw=Math.min(46,16*asp); doc.addImage(B.logo,'PNG',M,12,lw,lw/asp);}catch(e){} }
+  doc.setTextColor(255); doc.setFont('helvetica','bold'); doc.setFontSize(19);
+  doc.text('Relatório Consolidado',M,44);
+  doc.setFontSize(13); doc.setTextColor(127,212,166);
+  doc.text('Avaliação Ergonômica de Campo — por GHE',M,52);
+  doc.setFontSize(8.5); doc.setTextColor(195,209,226); doc.setFont('helvetica','normal');
+  doc.text('Varredura NR-17 · Iluminância NHO 11 · Conforto térmico e acústico · NIOSH · Corlett',M,60);
+  y=84;
+  doc.setTextColor(27,36,49); doc.setFontSize(10);
+  linha('Empresa avaliada', P.empresa||'—');
+  linha('Responsável técnico', P.resp||B.nome||'—');
+  linha('Data de referência', P.dataRef||EC.hoje());
+  const escTxt=document.getElementById('escopo');
+  linha('Abrangência', escTxt.options[escTxt.selectedIndex].text);
+  linha('GHEs no relatório', String(list.length));
+  y+=4;
+
+  /* --- seção por GHE --- */
+  list.forEach(({setor,ghe})=>{
+    const res=ghe.resultados||{}, vr=ghe.varreduraResumo, gt=EC.gatilhos(ghe), vd=EC.veredito(ghe);
+    quebra(30);
+    faixa((setor.nome+'  ·  '+ghe.nome).toUpperCase(),NAVY);
+    if(ghe.setor_func||ghe.efetivo) linha('Função / efetivo',[ghe.setor_func,ghe.efetivo?('efetivo '+ghe.efetivo):''].filter(Boolean).join(' · '));
+
+    /* varredura */
+    if(vr){
+      linha('Varredura de campo', vr.prog+'% preenchida · '+vr.ok+' OK · '+vr.na+' N/A · '+vr.pi+' PI'+(vr.quando?' · em '+vr.quando:''), vr.pi>0?VERM:VERDE);
+      if(vr.pi>0&&vr.piList&&vr.piList.length){
+        texto('Pontos de intervenção (encaminhados à matriz de risco):',0);
+        vr.piList.forEach(p=>texto('· Eixo '+p.eixo+' — '+p.txt+(p.obs?(' | Obs.: '+p.obs):''),3));
+      }
+    } else linha('Varredura de campo','PENDENTE — ficha não preenchida',AMAR);
+
+    /* iluminância — pode haver vários ambientes por GHE */
+    const ilus=EC.arr(res,'iluminancia');
+    if(ilus.length){
+      ilus.forEach((r,i)=>{
+        linha('Iluminância · amb. '+(i+1), (r.ambiente?r.ambiente+' — ':'')+r.veredito+' · IM '+r.im+' lux'+(r.exigido?(' · exigido '+r.exigido+' lux'):'')+(r.quando?' · em '+r.quando:''), /NÃO/i.test(r.veredito)?VERM:VERDE);
+        if(r.nota) texto(r.nota,3);
+      });
+    } else if(gatAtivo(gt,'iluminancia')) linha('Iluminância (NHO 11)','GATILHO PENDENTE — medição indicada pela varredura',AMAR);
+
+    /* conforto */
+    if(res.conforto){
+      const r=res.conforto;
+      const det=[r.tempAr?('temp. do ar '+r.tempAr+' °C'):'',r.tempNat?('temp. natural '+r.tempNat+' °C'):'',
+                 r.ruidoMedido?('ruído '+r.ruidoMedido+' dB(A)'):'',r.ruidoRef?('ref. '+r.ruidoRef+' dB(A)'):''].filter(Boolean).join(' · ');
+      linha('Conforto (NR-17)', r.global+(r.quando?' · em '+r.quando:''), /NÃO/i.test(r.global)?VERM:VERDE);
+      if(det) texto(det+((r.calor||r.ruido)?('  |  calor: '+(r.calor||'—')+' · ruído: '+(r.ruido||'—')):''),3);
+    } else if(gatAtivo(gt,'conforto')) linha('Conforto (NR-17)','GATILHO PENDENTE — medição indicada pela varredura',AMAR);
+
+    /* niosh */
+    const nio=EC.arr(res,'niosh');
+    if(nio.length){
+      nio.forEach((n,i)=>{
+        const il=n.il===Infinity?'∞':(n.il==null?'—':n.il.toFixed(2));
+        linha('NIOSH · tarefa '+(i+1), (n.tarefa&&n.tarefa!=='—'?n.tarefa+' — ':'')+'IL '+il+' · '+n.veredito+(n.quando?' · em '+n.quando:''), (n.il>1||n.il===Infinity)?VERM:VERDE);
+        texto('Peso '+(n.peso!=null?n.peso+' kg':'—')+' · RWL origem '+(n.rwlOrigem!=null?n.rwlOrigem+' kg':'—')+(n.rwlDestino!=null?(' · RWL destino '+n.rwlDestino+' kg'):''),3);
+      });
+    } else if(gatAtivo(gt,'niosh')) linha('NIOSH — levantamento','GATILHO PENDENTE — triagem F·D·Fo positiva no eixo 5',AMAR);
+
+    /* corlett */
+    if(res.corlett){
+      const r=res.corlett;
+      linha('Corlett — desconforto', r.n+' trabalhador(es) avaliado(s)'+(r.quando?' · em '+r.quando:''));
+      if(r.regioes&&r.regioes.length) texto(r.regioes.map(x=>x.nome+' '+x.pct+'%'+(x.rel?(' ('+x.rel+' rel. trab.)'):'')).join(' · '),3);
+      else texto('Nenhum desconforto relatado.',3);
+    } else if(gatAtivo(gt,'corlett')) linha('Corlett — desconforto','GATILHO PENDENTE — família biomecânica marcada na triagem',AMAR);
+
+    /* métodos externos */
+    if(gt.externos.length) linha('Métodos fora do app', gt.externos.join('  |  '), AMAR);
+
+    /* situação */
+    quebra(13);
+    const cor=vd.semDados?AMAR:(vd.conforme?VERDE:VERM);
+    doc.setDrawColor(...cor); doc.setLineWidth(.7); doc.setFillColor(...(vd.semDados?[253,241,220]:(vd.conforme?[230,243,236]:[251,228,229])));
+    doc.roundedRect(M,y,W-2*M,10,1.5,1.5,'FD');
+    doc.setTextColor(...cor); doc.setFont('helvetica','bold'); doc.setFontSize(9.5);
+    const st=vd.semDados?'SEM DADOS SUFICIENTES':(vd.conforme?'SEM NÃO CONFORMIDADE REGISTRADA':'NÃO CONFORME — '+vd.motivos.join(' · '));
+    doc.text(sane('SITUAÇÃO DO GHE: '+st),M+3,y+6.4); y+=15;
+  });
+
+  /* nota final */
+  quebra(20);
+  doc.setFont('helvetica','italic'); doc.setFontSize(7.8); doc.setTextColor(...CINZA);
+  const nota=doc.splitTextToSize(sane('Este relatório consolida instrumentos de apoio técnico do ErgoCampo. Os resultados dependem da correta medição em campo e da interpretação do profissional responsável, que detém a responsabilidade técnica. A gradação de risco (matriz, NRO/PC) é realizada na etapa de análise, conforme a metodologia adotada e as normas vigentes em sua edição oficial.'),W-2*M);
+  doc.text(nota,M,y);
+
+  rodape();
+  const nome=(P.empresa||'Projeto').replace(/[^a-zA-Z0-9]/g,'_');
+  doc.save('Relatorio_Consolidado_'+nome+'.pdf');
+}
+function gatAtivo(gt,id){ const t=gt.lista.find(x=>x.id===id); return !!(t&&t.ativo); }
+
+montarEscopo(); render();
+</script>
+</body>
+</html>
